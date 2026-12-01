@@ -11,7 +11,7 @@ static size_t canUsbFormatControllers(char *line, size_t capacity, uint32_t sess
 }
 
 static void canUsbTask(void *) {
-  char command[64] = {}, line[160] = {}, initialControllers[160] = {};
+  char command[64] = {}, line[256] = {}, initialControllers[160] = {};
   size_t commandLength = 0, length = 0, offset = 0;
   bool commandOverflow = false, stopping = false;
   uint64_t emitted = 0;
@@ -104,6 +104,43 @@ static void canUsbTask(void *) {
         stopping = true;
       } else if (strcmp(command, "LOGGER STATUS") == 0) {
         lastStatus = (uint32_t)millis() - 1000U;
+      } else if (strncmp(command, "LOGGER SET ", 11) == 0) {
+        // 运行期调参（本项目新增）：仅内存生效，重启后回到 user_config.h 的编译期值。
+        // 全部走上游已有的 setter，保留其原有闸门校验。
+        char name[16] = {};
+        int value = -1;
+        const char *arg = command + 11;
+        const char *sp = strchr(arg, ' ');
+        bool ok = false;
+        if (sp && (size_t)(sp - arg) < sizeof(name)) {
+          memcpy(name, arg, (size_t)(sp - arg));
+          const char *vs = sp + 1;
+          if (*vs >= '0' && *vs <= '9' && *(vs + 1) == 0) value = *vs - '0';
+        }
+        if (value >= 0) {
+          if (!strcmp(name, "summon")) {
+            ok = (value <= 3) && summonHeartbeatOverrideApply(true, (uint8_t)value);
+            // 值 0..3 都是合法心跳值；开关单独用 summonOn
+          } else if (!strcmp(name, "summonOn")) {
+            ok = summonHeartbeatOverrideApply(value != 0, summonHeartbeatOverrideValue);
+          } else if (!strcmp(name, "shift")) {
+            gearShiftConfig.enabled = (value != 0); ok = true;
+          } else if (!strcmp(name, "restore")) {
+            portENTER_CRITICAL(&serviceSettingsMux);
+            chinaRestoreEnabled = (value != 0);
+            portEXIT_CRITICAL(&serviceSettingsMux); ok = true;
+          } else if (!strcmp(name, "tlssc")) {
+            tlsscEnabled = (value != 0); ok = true;
+          } else if (!strcmp(name, "alc")) {
+            portENTER_CRITICAL(&autoLc293Mux);
+            uiAutoLaneChangeEnabled = (value != 0);
+            portEXIT_CRITICAL(&autoLc293Mux); ok = true;
+          } else if (!strcmp(name, "blink")) {
+            ok = setAutoBlinkerEnabled(value != 0, false);
+          }
+        }
+        length = (size_t)snprintf(line, sizeof(line), "@SET,%s,%d,%u\n",
+            name[0] ? name : "?", value, (unsigned)(ok ? 1 : 0));
       } else if (strcmp(command, "LOGGER DIAG") == 0) {
         // 附加诊断：召唤覆盖状态/计数 + 三路发送计数。纯新增命令，不影响原协议。
         bool shEn; uint8_t shVal; uint32_t shApplied, shBlocked, shFail;
@@ -113,7 +150,7 @@ static void canUsbTask(void *) {
         shFail = summonHeartbeatTxFail;
         portEXIT_CRITICAL(&lab3f8Mux);
         length = (size_t)snprintf(line, sizeof(line),
-            "@DIAG,summon,%u,%u,%lu,%lu,%lu,tx,%lu,%lu,%lu,%lu,%lu,%lu,restore,%u,%lu,%lu,stock,%u,%u,eap,%u,%lu,%lu,%lu,%u\n",
+            "@DIAG,summon,%u,%u,%lu,%lu,%lu,tx,%lu,%lu,%lu,%lu,%lu,%lu,restore,%u,%lu,%lu,stock,%u,%u,eap,%u,%lu,%lu,%lu,%u,shift,%u,%u,%u,ui,%u,%lu,%lu,%u,r79,%u,%u,%u,%lu,%lu,%lu,crskip,%lu,%lu,shed,%lu,%lu,gwhy,%u,rec,%lu,%lu,%lu,%lu,%lu,ep0,%lu,seen,%lu,%lu,%u,gap331,%lu,preboot,%lu,fault,%lu,%lu,%lu\n",
             (unsigned)shEn, (unsigned)shVal, (unsigned long)shApplied,
             (unsigned long)shBlocked, (unsigned long)shFail,
             (unsigned long)p4CanTxAccepted[0], (unsigned long)p4CanTxRejected[0],
@@ -125,7 +162,33 @@ static void canUsbTask(void *) {
             (unsigned)(lab3f8CanBValid && lab3f8CanBDlc == 8u),
             (unsigned)eapNrFrameValid, (unsigned long)eapNrReplayOk,
             (unsigned long)eapNrReplayFail, (unsigned long)eapNrReplayBusy,
-            (unsigned)eapNrBurst);
+            (unsigned)eapNrBurst,
+            (unsigned)gearShiftConfig.enabled,
+            (unsigned)gearShiftLastDeny,
+            (unsigned)gearShiftConfig.requireSeatbelt,
+            (unsigned)((int32_t)(eapForceUntil - (uint32_t)millis()) > 0),
+            (unsigned long)(uiDriverAssistLastRxMs ? ((uint32_t)millis() - uiDriverAssistLastRxMs) : 0xFFFFFFFFUL),
+            (unsigned long)(eapNrStockMs ? ((uint32_t)millis() - eapNrStockMs) : 0xFFFFFFFFUL),
+            (unsigned)eapNrSkipWhy,
+            (unsigned)r79Hw3Enabled,
+            (unsigned)activeProfileR79Hw3Supported(),
+            (unsigned)r79Bit18Policy,
+            (unsigned long)r79LabTxOk, (unsigned long)r79LabTxFail,
+            (unsigned long)(r79LabLastTxMs ? ((uint32_t)millis() - r79LabLastTxMs) : 0xFFFFFFFFUL),
+            (unsigned long)chinaRestoreSkipBusy, (unsigned long)chinaRestoreSkipGate,
+            (unsigned long)twaiNonSummonShed, (unsigned long)twaiParkSoftShed,
+            (unsigned)chinaRestoreGateWhy,
+            (unsigned long)canTxBarrierState.epoch,
+            (unsigned long)canTwaiBusOffCount, (unsigned long)canTwaiStoppedCount,
+            (unsigned long)canTwaiLocalRecoveryStartCount,
+            (unsigned long)canTwaiRestartOkCount,
+            (unsigned long)chinaRestoreEpochZero,
+            (unsigned long)chinaRestoreSeen, (unsigned long)chinaRestoreBadDlc,
+            (unsigned)chinaRestoreLastDlc,
+            (unsigned long)eapNrStockGapRearms,
+            (unsigned long)eapNrPreBootRearms,
+            (unsigned long)eapFaultMarkCount, (unsigned long)eapForceSuppressed,
+            (unsigned long)(eapFaultMarkMs ? ((uint32_t)millis() - eapFaultMarkMs) : 0xFFFFFFFFUL));
       } else {
         length = (size_t)snprintf(line, sizeof(line), "@ERROR,unknown_command\n");
       }

@@ -1,8 +1,14 @@
-# P4-CAN 低成本无无线方案（No-WiFi / No-BLE / 2MB Flash）
+# P4-CAN 低成本无无线方案（No-WiFi / No-BLE）
 
+> **当前版本 `v3.35.3-nowifi-r14`** · 默认 32MB Flash（`app3M_fat9M_16MB`），2MB 方案仍可用
+>
 > 基于 [06066060606060/P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock) **v3.35.3**（commit `81a4210`）
 > 本文档面向开源发布，完整记录本方案相对上游的**全部改动、动机、实现方式与实测结果**。
 > 可直接作为衍生仓库的 README 使用。
+
+> **想先搞懂原理？** 另有一份面向普通读者的科普文档，讲清楚 CAN 总线怎么工作、
+> 板子到底改了什么、以及车机为什么会反复重启（含真车实测数据与作者纠错记录）：
+> **[Tesla CAN Explained](https://github.com/fengbihe/tesla-can-explained)**（中英双语）
 
 ---
 
@@ -165,12 +171,16 @@ arduino-cli core install esp32:esp32@3.3.12
 ./scripts/build.sh prev3       # 芯片 v3.00 之前
 ```
 
-默认已按 **2MB / minimal** 配置。等价 FQBN：
+默认已按 **32MB / `app3M_fat9M_16MB`** 配置。等价 FQBN：
 
 ```
-esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=2M,PartitionScheme=minimal,
+esp32:esp32:esp32p4:ChipVariant=postv3,FlashSize=32M,PartitionScheme=app3M_fat9M_16MB,
 PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio
 ```
+
+> **2MB 原装片仍然可用**：把 `FlashSize=2M,PartitionScheme=minimal` 传进去即可，
+> 代价是无 OTA 双槽、余量约 207KB。本方案最初就是为 2MB 片做的，
+> 后来换 32MB 片是为了留出余量，功能本身不需要。
 
 > `USBMode=hwcdc` + `CDCOnBoot=cdc` 是**硬性要求**，主 `.ino` 里有 `#error` 检查。
 
@@ -189,9 +199,12 @@ PSRAM=enabled,USBMode=hwcdc,CDCOnBoot=cdc,FlashMode=qio
 ```bash
 esptool.py --chip esp32p4 -p /dev/cu.usbmodem101 -b 460800 \
   --no-stub --before default_reset --after hard_reset \
-  write_flash --flash_mode dio --flash_freq 80m --flash_size 2MB \
+  write_flash --flash_mode dio --flash_freq 80m --flash_size 32MB \
   0x10000 P4-CAN-Universal-v3.35.3.OTA.REV3.X.bin
 ```
+
+> 2MB 片把 `--flash_size` 改成 `2MB`。**端口名每次先 `ls /dev/cu.usbmodem*` 确认**，
+> 它会在 `usbmodem101` / `usbmodem1101` 之间变。
 
 ### 3.4 烧录地址
 
@@ -240,19 +253,37 @@ esptool.py --chip esp32p4 -p /dev/cu.usbmodem101 -b 460800 \
 | `CFG_AUTO_LANE_CHANGE` | **`1`** | 自动变道（打灯变道） | `0x293` `data[3]` 低 2 位 → 1，重算校验和 |
 | `CFG_AUTO_BLINKER` | **`1`** | 自动转向灯 | NOA 变道时自动打灯 |
 | `CFG_TLSSC` | **`1`** | 红绿灯/停车标志控制 | `0x3FD` mux0 bit38/39 → 1 |
-| `CFG_SUMMON_HEARTBEAT` | **`1`** | 召唤心跳覆盖（±85m） | `0x3F8` `data[0]` bit2-3 |
-| `CFG_SUMMON_HEARTBEAT_VALUE` | `-1` | 心跳值 0..3，`-1`=默认 2 | 上游未文档化各值含义 |
+| `CFG_SUMMON_HEARTBEAT` | **`0`** | 召唤心跳覆盖 —— **r10 起关闭**，见下方说明 | `0x3F8` `data[0]` bit2-3 |
+| `CFG_SUMMON_HEARTBEAT_VALUE` | `3` | 心跳值 0..3（开关关闭时不生效） | 上游未文档化各值含义 |
 | `CFG_LAB_MENU` | **`1`** | LAB 总闸 | **召唤解锁的前置条件** |
-| `CFG_R79_UNLOCK` | `-1` | EU/R79 解锁 | `0x3FD` mux1 bit47。**上游默认已开** |
+| `CFG_R79_UNLOCK` | `-1` | EU/R79 解锁。**`-1` 是"不干预"不是"关"** | `0x3FD` mux1：bit19 **无条件清 0**、bit47 在 `hw3=false` 时强制 1。NVS 默认 `hw3=false`，所以**实际处于解锁态** |
 | `CFG_NAG` / `CFG_NAG_MODE` | `-1` | 方向盘扭力提示抑制 | |
 | `CFG_TLSSC_HIGHWAY_GATE` | `-1` | 实验性 `0x238` 高速门控 | |
 | `CFG_ISA_SUPPRESS` | `-1` | ISA 提示音抑制 | |
 | `CFG_FSD_VISUAL` | `-1` | FSD 可视化（**会干扰 AP 与泊车**） | |
 | `CFG_CONTINUOUS_AP` / `_METHOD` | `-1` | 连续 AP。手势：1=拨杆双击 2=滚轮单击 3=滚轮双击 | |
-| `CFG_SMARTSHIFT` | `-1` | 自动换挡 | |
+| `CFG_SMARTSHIFT` | **`1`** | 自动换挡 | **Model 3 Legacy 实测无效**：拒绝码 `NO_CANDIDATE`，本车缺 `0x255`/`0x12B`/`0x678` |
 | `CFG_PREHEAT` | `-1` | 电池预热 | |
 | `CFG_ULC_NO_CONFIRM` | `-1` | 免确认变道（上游注明 EU 无效） | |
 | `CFG_AUTO_LANE_CHANGE_BUS` | `-1` | 0x293 发到哪路：1/2/3，默认 3=两条都发 | |
+
+### 4.3.1 为什么关闭召唤心跳覆盖（r10 起）
+
+它不是"改一个字段"，而是**把车自己发的每一帧 `0x3F8` 整帧复制后重发**——
+即使我们设的值与原厂相同也照发。上游注释原文：
+
+> mirrors **every** valid stock 0x3F8 frame, **even when the selected raw value already matches**
+
+三个问题：
+
+1. 闸门只有 `labMenuEnabled && 拓扑有效`，**没有档位、车速、召唤是否激活的任何条件**
+   → P 档停车什么都不做时也在持续复制，`0x3F8` 总线流量翻倍
+2. 0/1/2/3 四个值全试过，`applied` 3400+、`blocked` 0，帧确实发出去了，
+   **召唤距离一点没变**
+3. 上游 CHANGELOG 有 11 处标注 Summon Range 未验证
+
+**收益为零、害处有明确嫌疑，所以关掉。**
+关闭不影响召唤/泊车本身——那由 `CFG_CHINA_RESTORE` 解锁。
 
 ### 4.4 ★ 最重要的一条：`CFG_CHINA_RESTORE`
 
@@ -284,7 +315,32 @@ out.data[0] = (out.data[0] & 0xC0u) | 0x1Bu;   // DAS_autopilotConfig → SELF_D
 
 ### 5.2 已启用但未逐项实车验证
 
-TLSSC、R79/EU 解锁（上游默认开）、召唤心跳覆盖的 ±85m 效果。
+TLSSC、R79/EU 解锁对中国版 200.x 是否生效（所有公开实测都是 EU 车）。
+召唤 ±85m 效果**已证伪于本车**：开关关闭前后距离无变化，见 §4.3.1。
+
+### 5.2.1 ★ 车机重启：r14 实测改善
+
+**修复前**（日志 `20261127-223758`）：205 次改写里漏发 2 次（≈0.98%），
+两次都在约 12 秒后引发车机重启。
+
+**r14 实测**（日志 `20261129-181147`，累计 5205 次改写）：
+
+| 指标 | 结果 |
+| --- | --- |
+| 漏发（锁忙 / 闸门） | **0 / 0** |
+| 故障标志次数 | **0** |
+| 改写失败 | **0** |
+| P档限流丢弃（全部 / 仅P档） | 0 / 0 |
+| 息屏误判被拦下 | **840 次** |
+
+按修复前约 1% 的漏发率，5205 次本该出现约 50 次漏发，**实际 0 次**。
+`息屏误判拦下=840` 说明 r14 新增的"UI 停更但无故障标志就不灌帧"保护真的在挡事——
+旧版会把这些全当成重启去白灌帧。
+
+**必须标注的边界**：该段日志里 TX epoch 未推进、bus-off=0，
+**epoch 失配那条漏发路径没有被触发过**。
+0 漏发是在"总线健康"条件下取得的，不能推断所有场景都不漏。
+长时间停放、休眠唤醒、下车返回等场景仍未采到足够样本。
 
 ### 5.3 编译数据
 
@@ -303,16 +359,23 @@ TLSSC、R79/EU 解锁（上游默认开）、召唤心跳覆盖的 ±85m 效果�
 > 以下为**完整清单**，可用 `diff -r` 对上游 `81a4210` 复核。
 > 除新增文件外，**没有删除或改写任何上游原有逻辑**，所有插入点都在 `#if` 内或为追加调用。
 
-| 文件 | 类型 | 改动量 |
+| 文件 | 类型 | 改动内容 |
 | --- | --- | --- |
-| `user_config.h` | **新增** | 配置区，纯 `#define` |
+| `user_config.h` | **新增** | 配置区，纯 `#define`；含版本标识 `P4CAN_NOWIFI_REV` |
 | `user_config_apply.h` | **新增** | 生效逻辑，5 个 `static inline` 函数 |
-| `eap_anti_restart.h` | **新增（原样移植）** | 来自上游未合并分支 `tlssc-fix`，逐字节一致 |
+| `eap_anti_restart.h` | **新增（原样移植）** | 来自上游 PR #15（合并进 `tlssc-fix` 分支），**逐字节未改** |
+| `eap_replay_task.h` | **新增（本项目原创）** | 独立回放任务：闸门优先、总线存活判据、故障标志判据、早开窗、原因码、总量上限 |
 | `sketch.yaml` | **新增** | arduino-cli 工程文件，固定 `default_fqbn` |
-| `P4-CAN-Universal-v3.35.3.ino` | 修改 | **+58 行**，10 处钩子 |
-| `can_usb_logger_task.h` | 修改 | **+22 行**，新增 `LOGGER DIAG` 命令 |
-| `can_runtime.h` | 修改 | **+3 行**，防重启修复的观察/回放调用 |
-| `service_settings.h` | 修改 | **+2 行**，引入 `eap_anti_restart.h` |
+| `P4-CAN-Universal-v3.35.3.ino` | 修改 | 配置区钩子、任务开关、版本打印、`eapNrLoad()` |
+| `can_usb_logger_task.h` | 修改 | 新增 `LOGGER DIAG`（71 字段）与 `LOGGER SET` 运行期调参 |
+| `can_runtime.h` | 修改 | 防重启观察/回放调用、故障标志挂钩 |
+| `service_settings.h` | 修改 | **漏发修复三处**：5ms 有界等待、epoch 快照补救、P档限流豁免；新增漏发计数与原因码 |
+| `p4can_forward.h` | 修改 | 新增函数前向声明 |
+| `vehicle_logic.h` | 修改 | 配合上述钩子的声明调整 |
+
+> 精确行数请用 `diff -r` 对上游 `81a4210` 复核。
+> **除新增文件外，没有删除或改写任何上游原有逻辑**——
+> 所有插入点都在 `#if` 内、或为追加调用、或为闸门条件的等价放宽（P档豁免那一处）。
 
 ### 6.1 主程序的 10 处钩子
 
@@ -385,11 +448,19 @@ static inline void p4UserCfgMaintain() {
 ### 7.3 每次上电都要手动重启中控屏
 
 **问题**：`chinaRestoreEcho()` 是**被动**的——只在车发出 `0x331` 时才改写一帧回发。
-而 **MCU 只在自己启动那一刻锁存一次 DAS 配置**。若那一刻总线上没有改过的 `0x331`，
-它就锁存"禁用"状态，于是每次上电都要手动重启屏幕。
+上游认为 **MCU 只在自己启动那一刻锁存一次 DAS 配置**，若那一刻总线上没有改过的 `0x331`，
+就锁存"禁用"状态，于是每次上电都要手动重启屏幕。
 
-**来源**：上游未合并分支 `tlssc-fix`（PR #15，`baicyber/fix/eap-anti-restart`），
-本方案**原样移植** `eap_anti_restart.h`，未作修改。
+> **本项目的实测修正**：单一"启动锁存"模型解释不了全部现象。目前最自洽的是**两阶段模型**：
+> **启动瞬间只信第一帧**，**运行期则是最新值覆盖 + 跳变检测**。
+> 它同时解释了"付费用户从不重启""漏一拍就重启""重启后功能有时在有时不在"。
+> **但"启动只信第一帧"这一条没有直接测量证据，标注为假设。**
+> 详见 [Tesla CAN Explained](https://github.com/fengbihe/tesla-can-explained) 第 7 章。
+
+**来源**：上游 PR #15（`baicyber/fix/eap-anti-restart`）。
+**注意它合并进的是 `tlssc-fix` 分支，不是 `main`**——作者先把 base 从 main 改成 tlssc-fix 才合并。
+PR 正文里作者自己写着 "Not yet verified on a vehicle"。
+本方案**原样移植** `eap_anti_restart.h`（逐字节未改），另新增独立任务 `eap_replay_task.h`（见 §7.4）。
 
 **实现**：
 1. 观察到 stock `0x331` → 打补丁 → 缓存进 NVS（`features/eapFrame`，每次上电最多写一次）
@@ -406,6 +477,33 @@ static inline void p4UserCfgMaintain() {
 **已知行为**：缓存要跑车一轮才学到。**烧完第一次上电仍可能需要重启屏**，第二次起才免。
 整片烧（`0x0`）会擦掉 NVS 从而丢缓存，所以日常更新建议只烧应用（`0x10000`）。
 
+### 7.4 ★ 漏发修复（r13–r14）：四条路径与对应改动
+
+实测确立的因果链：**漏发一拍 → 车机只看到原厂值 → 判为配置跳变 → 置故障标志
+（`0x346` 状态 3→4、`0x3F8` 两位清零）→ 标志清除后精确 10 秒 → 有序重启**。
+且**标志持续秒数 = 连续漏发次数**。
+
+| # | 漏发路径 | 修法 | 状态 |
+| --- | --- | --- | --- |
+| 1 | **P档限流丢卒保车**：上游在 P/召唤状态下队列 >14 帧就丢弃非 R79 注入（D/R/N 恒放行）。这解释了为什么"只有 P 档坐着等才重启" | 这一帧**豁免** `twaiNonSummonAdmissionOpen()`。它只有 1 帧/s ≈250µs、占空 0.025%，对 R79 队列压力可忽略；其余注入仍受原限流保护 | r13 已修 |
+| 2 | **抢锁失败即放弃**：`xSemaphoreTake(...,0)` 抢不到就静默 return，连计数都没有 | 改 **5ms 有界等待**，失败计 `chinaRestoreSkipBusy` | r13 已修 |
+| 3 | **epoch 快照自身失败**：`canTxEpochSnapshot()` 内部也是 take(0)，抢不到返回 0，于是 `epoch!=0` 判定失败 | 已持锁时**直接读锁内权威值**补救，计 `chinaRestoreEpochZero` | r13 已修 |
+| 4 | **驱动层 R79 预约占位**：R79 pending 时直接拒绝普通帧，**与队列深度无关** | 需要应用层有界重试 | **未修** |
+
+r14 另给主动回放加了两个保护：
+
+- **总线存活闸门**：CAN2 近 2 秒无帧就不补发。旧版在深度休眠的 227.9 秒里
+  以 10Hz 往死总线灌帧 → 无人 ACK → 无限重传 → bus-off，
+  **是在制造它要解决的问题**
+- **故障标志判据**：UI 停更 ≠ 重启（也可能是息屏）。现在要求"UI 停更"**且**
+  45 秒内见过故障标志才开强制窗口。实测拦下 **840 次**误判
+
+**第 4 条为什么还没修**：驱动只在"队列满"那个分支里 `vTaskDelay(1)` 重试，
+其余分支立即返回。所以有界等待只能救队列满，救不了 R79 预约。
+而且那是上游**有意设计的优先级机制**（CHANGELOG v3.33.5：
+"Reject ordinary admission while a valid R79 is pending"），
+应用层重试等于跟它抢时间片，需要谨慎设计而不是简单绕过。
+
 ---
 
 ## 8. 诊断：`LOGGER DIAG`
@@ -418,8 +516,42 @@ static inline void p4UserCfgMaintain() {
       tx,<CAN1接受>,<CAN1拒绝>,<CAN2接受>,<CAN2拒绝>,<CAN3接受>,<CAN3拒绝>,
       restore,<启用>,<成功>,<失败>,
       stock,<原厂心跳值>,<有效>,
-      eap,<缓存有效>,<回放成功>,<回放失败>,<让位>,<本轮帧数>
+      eap,<缓存有效>,<回放成功>,<回放失败>,<让位>,<本轮帧数>,
+      shift,<启用>,<拒绝码>,<安全带要求>,
+      ui,<强制窗口>,<UI停更ms>,<原厂帧龄ms>,<未发原因码>,
+      r79,<hw3标志>,<profile支持>,<bit18策略>,<成功>,<失败>,<末次发送龄ms>,
+      crskip,<漏发-锁忙>,<漏发-闸门>,
+      shed,<P档限流丢弃-全部>,<仅P档>,
+      gwhy,<闸门漏发原因码>,
+      rec,<TX epoch>,<bus-off>,<停转>,<恢复启动>,<重启成功>,
+      ep0,<epoch快照失败次数>,
+      seen,<收到0x331总数>,<DLC异常数>,<末次异常DLC>,
+      gap331,<0x331静默>15s重开窗次数>,
+      preboot,<早开窗次数>,
+      fault,<故障标志次数>,<息屏误判拦下>,<标志龄ms>
 ```
+
+**字段索引**（按逗号分割，0 起算；旧固件字段少，解析要容错）：
+
+| 索引 | 含义 |
+| --- | --- |
+| 2..6 | 召唤覆盖：开关 / 值 / 已应用 / 被拦 / 发送失败 |
+| 8..13 | 三路发送：CAN1 接受·拒绝 / CAN2 / CAN3 |
+| 15..17 | China Restore：开关 / 改写成功 / 改写失败 |
+| 19,20 | 原厂心跳值 / 有效 |
+| 22..26 | eap 回放：有缓存 / 成功 / 失败 / 让位 / 本轮帧数 |
+| 28..30 | 自动换挡：开关 / 拒绝码 / 安全带要求 |
+| 32..35 | UI 停更ms / 强制窗口 / 原厂帧龄ms / 未发原因码 |
+| 37..42 | R79：hw3 / profile支持 / bit18策略 / 成功 / 失败 / 末次发送龄ms |
+| **44,45** | **改写漏发：锁忙 / 闸门** ← 最重要的两个数 |
+| 47,48 | 上游 P档限流丢弃：全部 / 仅P档 |
+| 50 | 闸门漏发原因：1管理员挂起 2USB被动 3CAN未全运行 4epoch失配 5帧过期 |
+| 52..56 | TX epoch / bus-off / 停转 / 恢复启动 / 重启成功 |
+| 58 | epoch 快照返回 0 的次数（已补救） |
+| 60..62 | 收到 0x331 总数 / DLC异常数 / 末次异常DLC |
+| 64 | 0x331 静默 >15s 后重开窗次数 |
+| 66 | 早开窗次数（总线活着但 0x331 停 >3s） |
+| 68..70 | 故障标志次数 / 息屏误判拦下 / 标志龄ms |
 
 判读要点：
 
@@ -430,6 +562,12 @@ static inline void p4UserCfgMaintain() {
 | `CAN2 接受>0` | 固件确实在往总线发帧 |
 | `restore 成功>0` | FSD 档覆盖帧已发出 |
 | `eap 回放成功>0` | 开机回放在工作，不需要重启屏 |
+| **`crskip` 任一 >0** | **出现漏发 —— 按实测约 12 秒后车机可能重启** |
+| `fault 次数` 增长 | 车机已置故障标志；若随后 UI 停更即为真重启 |
+| `fault 息屏误判拦下` 增长 | UI 停更但无标志 → 判为息屏，已避免白灌帧（正常现象） |
+| `rec epoch` 跳变 | TX 世代推进，会让改写失配漏发 |
+| `seen DLC异常 >0` | 收到非 6 字节的 `0x331`，改写被丢弃 |
+| `r79 成功` 持续增长 | R79 在发帧（本车实测 4–8 帧/s）。**注意 `-1` 不等于关闭** |
 
 配套的采集/诊断脚本见 `scripts/capture_can.py`。
 
@@ -445,7 +583,7 @@ static inline void p4UserCfgMaintain() {
 | **stub flasher 写不进** | 本板必须 `--no-stub` |
 | **USB-JTAG 间歇连不上** | 约一半概率 `Failed to connect`，重试即可 |
 | **`pin_config.h` CHASSIS 50/49** | 与实际接线不符，靠运行期覆盖纠正 |
-| **2MB 余量 207KB** | 够用，但每次升级留意占用百分比 |
+| **Flash 余量** | 32MB 方案余量充足；2MB / `minimal` 方案余量约 207KB，每次升级留意占用百分比 |
 
 ### 供电建议（寄生电流）
 
@@ -458,9 +596,9 @@ static inline void p4UserCfgMaintain() {
 ## 10. 复现与验证
 
 ```bash
-# 1. 编译（默认 2MB）
+# 1. 编译（默认 32MB）
 ./scripts/build.sh postv3
-# 期望：Sketch uses 1098866 bytes (83%)
+# 期望：应用固件约 1,101,856 bytes（r14）
 
 # 2. 确认改动量（对上游 81a4210）
 diff -r <upstream> firmware/P4-CAN-Universal-v3.35.3
@@ -473,7 +611,7 @@ diff -r <upstream> firmware/P4-CAN-Universal-v3.35.3
 #   CAN1 BODY TWAI0 TX20 RX21 NORMAL: ESP_OK
 #   CAN2 CHASSIS TWAI1 TX22 RX23 NORMAL: ESP_OK
 #   CAN3 PARTY TWAI2 TX26 RX27 NORMAL: ESP_OK
-#   @HELLO,2,v3.35.3
+#   @HELLO,2,v3.35.3-nowifi-r14
 ```
 
 **可重复编译**：`build.sh` 导出 `SOURCE_DATE_EPOCH`（取源码最新 mtime），

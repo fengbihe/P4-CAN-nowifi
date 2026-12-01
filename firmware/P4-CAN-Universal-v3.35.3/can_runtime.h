@@ -725,6 +725,7 @@ static void canTaskTwai(void* arg) {
       if(!f.extd && !f.rtr) lightingObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) chinaRestoreEcho(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       if(!f.extd && !f.rtr) eapNrObserve331(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
+      if(!f.extd && !f.rtr) eapNrObserveFaultMarker(p4CanBusB(),f.identifier,f.data_length_code,f.data,stockRxMs);
       if(!f.extd && !f.rtr) fsdSettingsObserve(p4CanBusB(),f.identifier,f.data_length_code,f.data,countryRxEpoch,stockRxMs);
       // Keep the supervisor heartbeat alive even under sustained CAN B traffic.
       const uint32_t frameNow = (uint32_t)millis();
@@ -866,7 +867,7 @@ static void canTaskTwai(void* arg) {
     // TX queue. TSL9 input assistance is intentionally lower priority.
     continuousApService(ContApRoute::ChassisB);
     tsl9InputServiceCanB();
-    eapNrTick();  // EAP anti-restart: cached 0x331 replay during power-on window
+    // eapNrTick() 已移至独立任务 eap_replay_task.h（原位置抢不到 TX 屏障）
     const uint32_t captureNow = (uint32_t)millis();
     researchCaptureTick(captureNow);
     driverMonitorCaptureTick(captureNow);

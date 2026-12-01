@@ -111,7 +111,7 @@ VS Code 里改完直接编译即可，改 `user_config.h` 会触发重新编译�
 | `CFG_CAN_PARTY_TX` / `_RX` | `-1`（26/27） | CAN 3 PARTY |
 
 取值 `0..54`，且不能占用 `6/14/15/16/17/18/19/24/25/54`（Wi-Fi SDIO、USB、C6 复位）。
-这些默认值已按 `板级网表` 校准，见 `README.md 第 2 节` §2。
+这些默认值已按 `Netlist_Schematic1_2026-11-21.tel` 校准，见 `PIN_MAPPING.md` §2。
 
 ### 4.3 收发模式
 
@@ -231,7 +231,7 @@ A：把对应项改回 `-1`。注意 `CFG_BOOT_PROFILE` 一旦设过并烧过，
 
 **Q：想完全回到上游原版？**
 A：把 `P4CAN_USER_CONFIG` 改成 `0` 重新编译即可，或者直接从
-`上游仓库对应目录` 复制 `.ino` 回来（再删掉两个 `user_config*.h`）。
+`original_backup/P4can-universal-unlock/` 复制 `.ino` 回来（再删掉两个 `user_config*.h`）。
 
 **Q：加了开关会不会影响以后升级上游新版本？**
 A：会有一点合并工作量，但改动集中在 `.ino` 的 6 个 `#if` 块和两个新文件；

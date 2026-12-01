@@ -321,6 +321,7 @@ static void httpBlinkADelay();
 static bool resetRuntimeStats();
 static void httpResetRuntimeStats();
 static void webTask(void *arg);
+static void eapNrObserveFaultMarker(uint8_t bus, uint32_t id, uint8_t dlc, const uint8_t *data, uint32_t ms);
 static void invalidateCanTxStateForCanARecovery();
 static void invalidateCanTxStateForCanBRecovery();
 static void invalidateCanTxStateForFullRecovery();

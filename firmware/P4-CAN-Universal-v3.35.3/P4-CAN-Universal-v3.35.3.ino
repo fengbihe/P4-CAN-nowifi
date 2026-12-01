@@ -91,7 +91,7 @@
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
-#define FW_VERSION "v3.35.3"
+#define FW_VERSION "v3.35.3-nowifi-" P4CAN_NOWIFI_REV
 
 #include "continuous_ap_fsm_pure.h"
 #include "p4can_core_state.h"
@@ -109,6 +109,7 @@
 #include "lighting/lighting_runtime.h"
 #include "web_api.h"
 #include "can_runtime.h"
+#include "eap_replay_task.h"   // 本项目新增：防重启回放独立任务
 #include "can_usb_logger_task.h"
 // 必须放在最后：它要用到上面所有头文件里的全局量（p4CanTxPins / nagCfg 等）
 #include "user_config_apply.h"
@@ -385,6 +386,9 @@ void setup() {
     P4CAN_SERIAL_PRINTLN("S3XY: OFF · BLE task not started");
   }
 
+  if (eapReplayStart()) {
+    Serial.printf("[P4-CAN] EAP replay task started (%s, gates-first)\n", FW_VERSION);
+  }
   P4CAN_SERIAL_PRINTLN("BOOT OK");
 #if P4UCFG_USBLOG_ENABLED
   canUsbStartTask();

@@ -218,6 +218,28 @@ static inline void p4UserCfgApplyTaskGates() {
 //  必须放在 loop() 里调用：summonHeartbeatOverrideApply() 自己会取 canTxBarrierMutex，
 //  在持有该锁的恢复流程里调用会死锁。
 static inline void p4UserCfgMaintain() {
+  // ---- 车唤醒时重新武装「上电防重启」回放窗口 ----
+  // 上游 eap_anti_restart.h 的窗口是每次板子上电只武装一次：
+  //   eapNrArmedMs 仅在为 0 时赋值，eapNrBurst 只增不减，全仓库无重置点。
+  // 板子若接车辆常电（12V），只在最初上电回放 60 秒；数小时后用户上/下车
+  // 唤醒车辆时，窗口早已过期 → MCU 仍锁存禁用态 → 需要手动重启中控屏。
+  // 这里检测「总线静默 → 重新有帧」的唤醒沿，重置窗口，让每次车唤醒都回放。
+  // 不修改上游文件，只重置它暴露的两个变量。
+  {
+    static bool s_canWasQuiet = true;
+    const uint32_t nowMs = (uint32_t)millis();
+    const uint32_t lastB = lastCanBFrameMs;
+    const bool fresh = (lastB != 0) && (uint32_t)(nowMs - lastB) <= 2000u;
+    const bool quiet = (lastB != 0) && (uint32_t)(nowMs - lastB) > 5000u;
+    if (fresh && s_canWasQuiet) {
+      s_canWasQuiet = false;
+      eapNrArmedMs = 0;   // 下一次 eapNrTick() 会重新起算 60 秒窗口
+      eapNrBurst = 0;
+    } else if (quiet) {
+      s_canWasQuiet = true;
+    }
+  }
+
 #if CFG_SUMMON_HEARTBEAT > 0
   if (!labMenuEnabled) return;
   bool enabled;

@@ -1221,6 +1221,8 @@ static bool summonHeartbeatOverrideSupported() {
 }
 
 static bool summonHeartbeatOverrideApply(bool enabled, uint8_t value) {
+  // Preserve the vehicle-provided summon heartbeat, including after runtime commands.
+  if (enabled) return false;
   if (value > 3u || !canTxBarrierMutex) return false;
   if (enabled && (!labMenuEnabled || !summonHeartbeatOverrideSupported()))
     return false;

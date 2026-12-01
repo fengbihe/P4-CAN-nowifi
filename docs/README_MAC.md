@@ -145,7 +145,7 @@ macOS 上 ESP32-P4 走**原生 USB Serial/JTAG**，正常应出现 `/dev/cu.usbm
 2. **换线**：必须是**能传数据**的 USB-C 线（很多线只有电源）。
 3. **确认供电**：你的板子是 12 V 自供电设计，USB 可能只做数据。
    烧录时请**同时给 12 V**（或先确认 VBUS 是否能给 5 V 轨供电），否则芯片可能带电不足。
-   → 见 `docs/README.md 第 2 节` §6.2。
+   → 见 `docs/PIN_MAPPING.md` §6.2。
 4. **手动进下载模式**：按住 **BOOT**（GPIO35，板上有 `boot+` 测试点），
    点一下 **RESET**（EN），松开 BOOT，再执行 `flash.sh`。
 5. **权限/占用**：串口监视窗口（screen/Arduino 串口监视器）没关会占用端口，
@@ -323,8 +323,8 @@ python3 scripts/gen_intellisense.py
 ./scripts/flash.sh --merged --yes       # 整片镜像 + 跳过确认
 ```
 
-板级硬件资料（未随发布提供） 里放着核对引脚用的网表、BOM 和芯片手册，改板前请以
-`板级网表`（最新）为准。
+`docs/hardware/` 里放着核对引脚用的网表、BOM 和芯片手册，改板前请以
+`Netlist_Schematic1_2026-11-21.tel`（最新）为准。
 
 ---
 
@@ -333,5 +333,5 @@ python3 scripts/gen_intellisense.py
 你自制的 PCB（按最新网表）**没有 ESP32-C6/C5 无线从机**，而 ESP32-P4 自身没有 Wi-Fi。
 原固件必须连上 `192.168.4.1` 的网页面板选车型才会启动 CAN，因此当前硬件走不到 CAN 工作状态。
 
-详见 `docs/README.md 第 2 节` §6.1 的三种可选方向。
+详见 `docs/PIN_MAPPING.md` §6.1 的三种可选方向。
 **编译和烧录不受影响**，这一条只影响把板子真正接到车上之后的功能。
