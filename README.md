@@ -115,12 +115,20 @@
 
 ## 2. 硬件方案
 
+> **完整原理图（3 页 PDF）与 Flash 换小容量的封装核对说明：**
+> **[hardware/README.md](hardware/README.md)** ·
+> [SCH_Schematic1_2026-12-01.pdf](hardware/SCH_Schematic1_2026-12-01.pdf)
+>
+> 原理图上 U1 是 32MB，但**固件只要约 1.1MB，2MB 已实机验证可行**。
+> 换小容量前请先看那份说明里的封装核对表——Winbond 不同容量的封装后缀命名不一致，
+> 照着 32MB 的型号改数字下单会踩坑。
+
 ### 2.1 实测验证过的器件
 
 | 位号 | 型号 | 说明 |
 | --- | --- | --- |
 | U15 | **ESP32-P4NRW32** | QFN-104，片内 32MB PSRAM，**无片内 Flash** |
-| U1 | **W25Q16（2MB）** | WSON-8。上游 BOM 指定 W25Q256（32MB），本方案实测 2MB 足够 |
+| U1 | **W25Q256JVEIQ（32MB）** | WSON-8-EP 6×8。**可换 2MB，已实机验证**——见 [hardware/README.md](hardware/README.md) |
 | U3/U7/U8 | **TCAN1044AVDRQ1** ×3 | 5V CAN FD 收发器，VIO=3.3V |
 | U6 | LMR38020 | 12V → 5V |
 | U4 | TPS62902 | 5V → 3.3V |
