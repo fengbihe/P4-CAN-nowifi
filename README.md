@@ -451,7 +451,7 @@ CAN2 上线比 MCU 首帧 UI 晚，抢占被压到启动窗口的尾巴上。这
 
 ---
 
-## 7. 三个修复：问题、原理、实现
+## 7. 各项改动：问题、原理、实现
 
 ### 7.1 无无线时无法进入 CAN 工作状态
 
@@ -550,6 +550,80 @@ r14 另给主动回放加了两个保护：
 而且那是上游**有意设计的优先级机制**（CHANGELOG v3.33.5：
 "Reject ordinary admission while a valid R79 is pending"），
 应用层重试等于跟它抢时间片，需要谨慎设计而不是简单绕过。
+
+---
+
+### 7.5 ★ 坐标类改写模块（r18，仓库所有者）
+
+**它解决什么**：遥控召唤/泊车时，车会用「手机位置」和「车自己的 GPS」算距离，
+超过阈值（EU 约 6 m、本车观察约 15–35 m）就自行停车。若手机定位精度不足
+（地下车库常有 10–30 m 误差），该功能实际上用不了。
+
+**机制**：
+
+```
+0x309 UI_locationStatus        车自己的 GPS   （坐标来源）
+0x3DB UI_phoneLocationStatus   车认为的手机位置（被换写的目标帧）
+0x3DC 目标点                    只读，用于 goalM
+```
+
+两条帧的坐标位布局相同：**lat `0|28`、lon `28|29`，有符号 1e-6 度，小端位序**。
+本模块把 `0x3DB` 的 lat|lon 段（bit 0..56）换成 `0x309` 的车坐标，其余位
+（byte7 精度、`0x3DC` 目标点）完全不动，让车认为手机就在车旁边。
+
+**实现**（`sru_pure.h` 纯函数 + `sru_runtime.h` 运行时）：
+
+- **反应式换写**：收到原厂 `0x3DB` 就抄下模板、换坐标、立即回发（`modified` 计数）
+- **10 Hz 心跳**：持续重发「模板 + 最新车坐标」（`hb` 计数），让车一直认为手机在旁
+- **闸门**：`sruOn` 开关（NVS `features/sruOn`）、非 YL、非 USB 被动、无管理员挂起、
+  目标总线在线、**休眠期不灌帧**；心跳另需「5 秒内收到过原厂 `0x3DB`」与「车坐标新鲜」
+- **诊断**：`goalM`（车到目标点距离，停车时≈0）、`stockM`（原厂手机距离）、`hb`、`modified`
+- **原厂 deadman（松手即停）不绕开**
+
+**实测踩过的坑（重要）**：`0x3DB` 在两条总线上是**不同报文**——
+CAN2 CHASSIS 是真手机位置（1 Hz），CAN1 BODY 是同名假帧（2 Hz，解出 0~1° 的假坐标）。
+只按 ID 过滤会被 CAN1 的假帧以更高速率冲掉模板，导致心跳发错总线、错载荷。
+**必须按「总线 + ID」联合过滤**（同 `0x331` 的 CAN2/CAN3、`0x228` 的 CAN1/CAN2）。
+`0x3DC` 还有 `lat = -91°` 的"无目标点"哨兵帧，须当无效值处理。
+
+> **安全提示**：本模块绕过的是「遥控移动时操作者须在车近旁」的距离约束，
+> 而该约束是无人状态下遥控移动车辆时的安全保证。
+> **当前实现缺少「召唤进行中 / 车已停稳」的判据**，开关一旦打开会在行驶中持续改写
+> `0x3DB`，可能影响手机钥匙在位判定、离车自动落锁等非召唤功能。
+> 使用前请自行评估风险，仅限封闭场地；建议先补上召唤状态判据再上路。
+
+### 7.6 ★ 后座 / 方向盘加热配置改写（r19）
+
+**它解决什么**：车上装了后座加热与方向盘加热硬件，但配置位是关的，
+车机上没有按钮。
+
+**机制**：硬件类型位与功能开关位是两回事。实测本车原始载荷：
+
+| 配置位 | 位置 | 本车值 | 含义 |
+| --- | --- | --- | --- |
+| `GTW_frontSeatHeaters` | `0x7FF` mux2 bit 9 | **1** | 前座有件（KONGSBERG_LOW_POWER） |
+| `GTW_frontSeatHeatersEnabled` | `0x7FF` mux6 bit 62 | **1** | 前座已启用 → **能热** |
+| `GTW_rearSeatHeaters` | `0x7FF` mux2 bit 10 | **0** | 后座无件 ← 关在这 |
+| `GTW_steeringHeaterEnabled` | `0x7FF` mux2 bit 33 | **0** | 方向盘加热未启用 ← 关在这 |
+| `GTW_steeringHeaterType` | `0x7FF` mux7 bit 60 | **2** | 非 0，说明装了件 |
+
+**前座是对照组**：它和后座用的是**同一条请求消息** `0x273 UI_vehicleControl`
+（`UI_frontLeftSeatHeatReq` / `UI_rearLeftSeatHeatReq` 等），差别只在 carConfig 的位。
+
+**实现**（`heat_enable.h`，自包含）：
+
+- 收到原厂 `0x7FF` mux2 时，把 `GTW_rearSeatHeaters` bit10、
+  `GTW_steeringHeaterEnabled` bit33 置 1 后回发
+- **只改这两个位**，硬件类型位、精度位、校验位原样保留
+- **不注入任何请求**——按钮出现后由车机自己发 `0x273` 与 `UI_vehicleControl2`
+  的 `UI_steeringWheelHeatReq`
+- 原厂位已是 1 时不重复发；闸门与单次持锁与 `chinaRestoreEcho` 相同
+- 开关 `CFG_REAR_SEAT_HEAT` / `CFG_STEER_HEAT`；诊断计数 `heatTxOk / heatTxFail /
+  heatSkipGate / heatRearPatch / heatSteerPatch`
+
+**验证要点**：先看 `heatRearPatch`/`heatSteerPatch` 是否在涨（说明改写发出），
+再看车机按钮是否出现；若按钮不出现，说明还有别的闸门
+（例如 `GTW_rearSeatHeaterType` 也需非 0，或需车机重新读一次配置）。
 
 ---
 
