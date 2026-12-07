@@ -3597,6 +3597,61 @@ static void httpIsaSuppressionControlUpdate() {
   server.send(200, "application/json", isaSuppressionControlJson());
 }
 
+// ── SRU（召唤距离解锁）── GET /api/feifan/status 的 sru 段与 POST 写入 ──
+static String feifanSruJson() {
+  bool on;
+  uint8_t stockBus;
+  uint32_t hb, modified, foreign;
+  portENTER_CRITICAL(&sruMux);
+  on = sruOn;
+  stockBus = sruStockBus;
+  portEXIT_CRITICAL(&sruMux);
+  sruCountersSnapshot(hb, modified, foreign);
+  String json;
+  JsonWriterArduino jw(json);
+  jw.boolean("ok", true);
+  jw.beginObject("sru");
+  jw.boolean("enabled", on);
+  jw.string("state", sruStateName());
+  jw.u32("goalM", sruGoalMeters());
+  jw.u32("stockM", sruStockMeters());
+  jw.u32("hb", hb);
+  jw.u32("modified", modified);
+  jw.u32("stockBus", stockBus);
+  jw.u32("foreign", foreign);
+  jw.endObject();
+  jw.finish();
+  return json;
+}
+
+static void httpFeifanStatus() {
+  server.send(200, "application/json", feifanSruJson());
+}
+
+static void httpFeifanConfig() {
+  if (!server.hasArg("id") || server.arg("id") != "sru") {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"unknown id\"}");
+    return;
+  }
+  bool enabled = false;
+  const bool hasValue = httpBoolArg("enabled", enabled) ||
+                        httpBoolArg("value", enabled) ||
+                        httpBoolArg("on", enabled);
+  if (!hasValue) {
+    server.send(400, "application/json", "{\"ok\":false,\"error\":\"invalid enabled\"}");
+    return;
+  }
+  if (enabled && !sruSupported()) {
+    server.send(409, "application/json", "{\"ok\":false,\"error\":\"sru unsupported for current profile\"}");
+    return;
+  }
+  if (!sruApply(enabled)) {
+    server.send(503, "application/json", "{\"ok\":false,\"error\":\"save failed\"}");
+    return;
+  }
+  server.send(200, "application/json", feifanSruJson());
+}
+
 static String continuousApControlJson(){
   const uint32_t now=(uint32_t)millis(),epoch=canTxEpochSnapshot();
   portENTER_CRITICAL(&continuousApMux);
@@ -6617,6 +6672,8 @@ static void webTask(void *arg) {
               httpIsaSuppressionControlConfig);
     server.on("/api/isa-suppression/config", HTTP_POST,
               httpIsaSuppressionControlUpdate);
+    server.on("/api/feifan/status", HTTP_GET, httpFeifanStatus);
+    server.on("/api/feifan/config", HTTP_POST, httpFeifanConfig);
     server.on("/api/summon/stats", HTTP_GET, httpSummonStats);
     server.on("/api/summon/tlssc-enable", HTTP_POST, httpSummonTlsscEnable);
     server.on("/api/summon/tlssc-disable", HTTP_POST, httpSummonTlsscDisable);

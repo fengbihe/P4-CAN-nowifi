@@ -88,6 +88,7 @@
 #include "r79_dms_composition_pure.h"
 #include "tsl9_hands_on_0x399_pure.h"
 #include "fixed_point_pure.h"
+#include "sru_pure.h"
 #include "text_format_arduino.h"
 #include "json_writer_arduino.h"
 
@@ -107,6 +108,7 @@
 #include "continuous_ap_runtime.h"
 #include "preheat_runtime.h"
 #include "lighting/lighting_runtime.h"
+#include "sru_runtime.h"
 #include "web_api.h"
 #include "can_runtime.h"
 #include "eap_replay_task.h"   // 本项目新增：防重启回放独立任务
@@ -264,6 +266,7 @@ void setup() {
   fsdSettingsLoad();
   gearShiftConfigLoad();
   serviceSettingsLoad();
+  sruCfgLoad();  // SRU：NVS sruOn，断电保持
   eapNrLoad();  // EAP anti-restart: restore cached patched 0x331 before CAN starts
   lightingSettingsLoad();
   continuousApControlLoad();
@@ -388,6 +391,9 @@ void setup() {
 
   if (eapReplayStart()) {
     Serial.printf("[P4-CAN] EAP replay task started (%s, gates-first)\n", FW_VERSION);
+  }
+  if (sruStart()) {
+    Serial.printf("[P4-CAN] SRU heartbeat task started (%s, 10Hz)\n", FW_VERSION);
   }
   P4CAN_SERIAL_PRINTLN("BOOT OK");
 #if P4UCFG_USBLOG_ENABLED

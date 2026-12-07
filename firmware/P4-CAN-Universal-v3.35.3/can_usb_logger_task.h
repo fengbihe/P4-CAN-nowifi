@@ -123,6 +123,9 @@ static void canUsbTask(void *) {
             // 值 0..3 都是合法心跳值；开关单独用 summonOn
           } else if (!strcmp(name, "summonOn")) {
             ok = summonHeartbeatOverrideApply(value != 0, summonHeartbeatOverrideValue);
+          } else if (!strcmp(name, "sruOn")) {
+            // 与本段其它项不同：写 NVS sruOn，断电保持（用户无网页开关可用）。
+            ok = sruApply(value != 0);
           } else if (!strcmp(name, "shift")) {
             gearShiftConfig.enabled = (value != 0); ok = true;
           } else if (!strcmp(name, "restore")) {
@@ -149,8 +152,10 @@ static void canUsbTask(void *) {
         shApplied = summonHeartbeatAppliedCount; shBlocked = summonHeartbeatBlocked;
         shFail = summonHeartbeatTxFail;
         portEXIT_CRITICAL(&lab3f8Mux);
+        uint32_t sruHb, sruMod, sruForeign;
+        sruCountersSnapshot(sruHb, sruMod, sruForeign);
         length = (size_t)snprintf(line, sizeof(line),
-            "@DIAG,summon,%u,%u,%lu,%lu,%lu,tx,%lu,%lu,%lu,%lu,%lu,%lu,restore,%u,%lu,%lu,stock,%u,%u,eap,%u,%lu,%lu,%lu,%u,shift,%u,%u,%u,ui,%u,%lu,%lu,%u,r79,%u,%u,%u,%lu,%lu,%lu,crskip,%lu,%lu,shed,%lu,%lu,gwhy,%u,rec,%lu,%lu,%lu,%lu,%lu,ep0,%lu,seen,%lu,%lu,%u,gap331,%lu,preboot,%lu,fault,%lu,%lu,%lu\n",
+            "@DIAG,summon,%u,%u,%lu,%lu,%lu,tx,%lu,%lu,%lu,%lu,%lu,%lu,restore,%u,%lu,%lu,stock,%u,%u,eap,%u,%lu,%lu,%lu,%u,shift,%u,%u,%u,ui,%u,%lu,%lu,%u,r79,%u,%u,%u,%lu,%lu,%lu,crskip,%lu,%lu,shed,%lu,%lu,gwhy,%u,rec,%lu,%lu,%lu,%lu,%lu,ep0,%lu,seen,%lu,%lu,%u,gap331,%lu,preboot,%lu,fault,%lu,%lu,%lu,cold,%lu,%lu,%lu,sru,%u,%u,%lu,%lu,%lu,%lu,%lu\n",
             (unsigned)shEn, (unsigned)shVal, (unsigned long)shApplied,
             (unsigned long)shBlocked, (unsigned long)shFail,
             (unsigned long)p4CanTxAccepted[0], (unsigned long)p4CanTxRejected[0],
@@ -188,7 +193,12 @@ static void canUsbTask(void *) {
             (unsigned long)eapNrStockGapRearms,
             (unsigned long)eapNrPreBootRearms,
             (unsigned long)eapFaultMarkCount, (unsigned long)eapForceSuppressed,
-            (unsigned long)(eapFaultMarkMs ? ((uint32_t)millis() - eapFaultMarkMs) : 0xFFFFFFFFUL));
+            (unsigned long)(eapFaultMarkMs ? ((uint32_t)millis() - eapFaultMarkMs) : 0xFFFFFFFFUL),
+            (unsigned long)eapNrColdBootOk, (unsigned long)eapNrSleepSkips,
+            (unsigned long)eapNrBootUiMs,
+            (unsigned)(sruOn ? 1 : 0), (unsigned)sruStateCode(),
+            (unsigned long)sruGoalMeters(), (unsigned long)sruStockMeters(),
+            (unsigned long)sruHb, (unsigned long)sruMod, (unsigned long)sruForeign);
       } else {
         length = (size_t)snprintf(line, sizeof(line), "@ERROR,unknown_command\n");
       }

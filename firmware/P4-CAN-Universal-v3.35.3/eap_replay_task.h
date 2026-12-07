@@ -49,7 +49,7 @@ enum : uint8_t {
   EAP_WHY_TX_GATE, EAP_WHY_NOT_RUNNING, EAP_WHY_WINDOW,
   EAP_WHY_BURST_CAP, EAP_WHY_NO_CACHE, EAP_WHY_STOCK_FRESH,
   EAP_WHY_THROTTLE, EAP_WHY_TX_BUSY, EAP_WHY_SEND_FAIL, EAP_WHY_LIFETIME_CAP,
-  EAP_WHY_BUS_QUIET
+  EAP_WHY_BUS_QUIET, EAP_WHY_SLEEPING
 };
 static volatile uint8_t eapNrSkipWhy = EAP_WHY_SENT;
 
@@ -76,6 +76,22 @@ static volatile uint32_t eapNrStockGapRearms = 0;
 //   整段休眠都在以 10Hz 往死总线灌帧 —— 这是在制造它要解决的问题。
 //   现在要求 CAN B 近期有帧才允许补发；总线一活过来立刻恢复。
 static constexpr uint32_t EAP_BUS_ALIVE_MS = 2000u;
+
+// ★ 冷启动抢发（本项目新增）：本次上电还没见过任何 UI 帧时，不被 2 秒让位规则
+//   掐断，保持 10Hz 直到 MCU 启动完成（第一帧 UI_*），覆盖 MCU 的启动采样瞬间。
+//   用独立 latch 而非直接判 ui==0：uiDriverAssistLastRxMs 在每次 CAN B 恢复时
+//   会被清零（can_runtime.h 的 invalidate），若直接用它，休眠期每 10 秒一次的
+//   全重启会反复误触发抢发、往半睡总线灌帧。latch 仅上电初始化为 false，恢复不清。
+//   见过第一帧 UI 后 latch 置 true 并保持到掉电，让位规则恢复原行为。
+static bool eapNrBootUiSeen = false;
+
+// 冷启动/休眠的可观测计数（DIAG 上电以来累计，事后再连也能读到）：
+//   coldBootOk = 冷启动抢发阶段真正发出去的帧数（>0 即证明该阶段工作过）
+//   sleepSkips = 休眠闸门拦下的次数（>0 即证明休眠期没有灌帧）
+//   bootUiMs   = 本次上电第一帧 UI 的时刻（0 = 还没见过；用于算冷启动阶段时长）
+static volatile uint32_t eapNrColdBootOk = 0;
+static volatile uint32_t eapNrSleepSkips = 0;
+static volatile uint32_t eapNrBootUiMs = 0;
 
 // ★ 早开窗触发：总线活着但 0x331 已停 >3 秒 = AP 还没起来、车机可能正在启动。
 //   这比「UI 停更 3 秒」更早（UI 停更是事后响应，可能已晚于锁存时刻）。
@@ -133,7 +149,11 @@ static void eapReplayTask(void *) {
     if (!twaiReady || canTxAdministrativeHold || canUsbPassive()) {
       eapNrSkipWhy = EAP_WHY_TX_GATE; continue;
     }
-    if (!p4CanAllRunning()) { eapNrSkipWhy = EAP_WHY_NOT_RUNNING; continue; }
+    // 目标总线（CAN B / CHASSIS）在线即可补发。原 p4CanAllRunning() 要求三条
+    // 总线全在线且 CAN3 收过帧，冷启动后 CAN3 未起前会把补发一起挡住。
+    if (!twaiReady || !p4CanOnline[p4CanBusB()]) {
+      eapNrSkipWhy = EAP_WHY_NOT_RUNNING; continue;
+    }
 
     const uint32_t now = (uint32_t)millis();
 
@@ -141,6 +161,14 @@ static void eapReplayTask(void *) {
     const uint32_t lastB = lastCanBFrameMs;
     const bool busAlive = (lastB != 0) && (uint32_t)(now - lastB) <= EAP_BUS_ALIVE_MS;
     if (!busAlive) { eapNrSkipWhy = EAP_WHY_BUS_QUIET; continue; }
+
+    // ── 休眠闸门：supervisor 判定整车休眠时无条件停发 ─────────
+    //   兜底冷启动抢发与强制窗口：休眠（含"休眠但不断电"）期间绝不灌帧，
+    //   避免持续 CAN 活动把车拽醒、阻止完成休眠。
+    if (recoverySleeping) {
+      if (eapNrSleepSkips != 0xFFFFFFFFu) eapNrSleepSkips++;
+      eapNrSkipWhy = EAP_WHY_SLEEPING; continue;
+    }
 
     // ── 早开窗：总线活着但 0x331 停 >3 秒（AP 未起、车机可能在启动）──
     if (eapNrStockMs != 0 && (uint32_t)(now - eapNrStockMs) > EAP_STOCK_STALE_MS &&
@@ -164,6 +192,10 @@ static void eapReplayTask(void *) {
 
     // MCU 重启窗口：UI_* 停更超阈值 → 开强制窗口并重置配额
     const uint32_t ui = uiDriverAssistLastRxMs;
+    if (ui != 0 && !eapNrBootUiSeen) {
+      eapNrBootUiSeen = true;   // 本次上电已见过 UI = MCU 启动完成
+      eapNrBootUiMs = now ? now : 1u;
+    }
     const bool uiStale = (ui != 0 && ui == eapLastUiMs &&
                           (uint32_t)(now - ui) > EAP_UI_STALE_MS);
     const bool recentFault = (eapFaultMarkMs != 0 &&
@@ -190,7 +222,10 @@ static void eapReplayTask(void *) {
     if (!eapNrFrameValid) {
       eapNrReplaySkip++; eapNrSkipWhy = EAP_WHY_NO_CACHE; continue;
     }
-    if (!forceWindow && eapNrStockMs &&
+    // 冷启动阶段（本次上电未见 UI）不让位：AP 约 1 秒就开口，若照旧 2 秒让位，
+    // 回放会在 MCU 几十秒后启动采样之前就停掉，覆盖不到真正危险的那一刻。
+    const bool coldBoot = !eapNrBootUiSeen;
+    if (!forceWindow && !coldBoot && eapNrStockMs &&
         (uint32_t)(now - eapNrStockMs) < EAP_NR_STOCK_FRESH_MS) {
       eapNrSkipWhy = EAP_WHY_STOCK_FRESH; continue;
     }
@@ -207,9 +242,9 @@ static void eapReplayTask(void *) {
     out.data_length_code = eapNrFrameLen;
     for (uint8_t i = 0; i < eapNrFrameLen && i < 8; i++) out.data[i] = eapNrFrame[i];
 
-    // ── 3. 一次性发送：内部完成 抢锁→判epoch→发送→放锁 ────
-    const uint32_t epoch = canTxEpochSnapshot();
-    const esp_err_t err = canTxTwaiTransmit(&out, epoch);
+    // ── 3. 单次持锁发送：不做 epoch 失配判定、不要求全总线新鲜 ────
+    //   采纳社区实测方法，避免恢复/重装插在「准备→发送」之间造成丢帧。
+    const esp_err_t err = canTxTwaiTransmitRelaxed(&out);
     eapNrLastErr = (int16_t)err;
     if (err == ESP_ERR_TIMEOUT) {
       // 锁被别的注入短暂占用：只计 busy，不推进节流、不计 burst，下周期重试
@@ -220,7 +255,11 @@ static void eapReplayTask(void *) {
     eapNrLastReplayMs = now ? now : 1u;
     eapNrBurst++;
     eapNrTotal++;
-    if (err == ESP_OK) { eapNrReplayOk++; eapNrSkipWhy = EAP_WHY_SENT; }
+    if (err == ESP_OK) {
+      eapNrReplayOk++;
+      if (coldBoot && eapNrColdBootOk != 0xFFFFFFFFu) eapNrColdBootOk++;
+      eapNrSkipWhy = EAP_WHY_SENT;
+    }
     else { eapNrReplayFail++; eapNrSkipWhy = EAP_WHY_SEND_FAIL; }
   }
 }

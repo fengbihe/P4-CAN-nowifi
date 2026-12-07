@@ -49,14 +49,23 @@ static void chinaRestoreEcho(uint8_t bus,uint32_t id,uint8_t dlc,const uint8_t *
   // ★ epoch==0 只说明"取快照时抢锁失败"，不是真的世代失配。此刻我们已持锁，
   //   直接读锁内权威值；非 0 且不等才是真失配，仍然拒绝（保留恢复安全检查）。
   //   帧新鲜度仍由下面的 <=100ms 判定把关。
-  uint32_t useEpoch=epoch;
-  if(useEpoch==0u){chinaRestoreEpochZero++;useEpoch=canTxBarrierState.epoch;}
+  // ★ 单次持锁（采纳社区实测方法）：持锁后直接使用当前 epoch，不再比对 RX 时
+  //   捕获的旧 epoch。新鲜度闸门 (<=100ms) 已保证载荷来自刚收到的真帧副本，
+  //   控制器重建/恢复不改变该载荷的含义——原先的失配判定会在恢复插进
+  //   「收→发」之间时白白丢掉这一拍，而漏一拍就是重启的起点。
+  (void)epoch;
+  const uint32_t useEpoch = canTxBarrierState.epoch;
+  if (useEpoch == 0u) chinaRestoreEpochZero++;
+  // ★ 目标总线在线即可发。原判据 p4CanAllRunning() 要求三条总线全在线且 CAN3
+  //   收过帧（p4CanExtraFresh），冷启动/唤醒后 CAN3 未送第一帧前会把补发一起
+  //   挡住，而 MCU 采样恰恰在这之前。
+  const bool targetBusReady = twaiReady && p4CanOnline[bus];
   // ★ 本项目改动：这一帧豁免 PARK/召唤 的非 R79 限流（twaiNonSummonAdmissionOpen）。
   //   原策略在 P 档下队列 >14 帧就丢弃非 R79 注入，实测漏发 6 次、6 次都在约 12 秒后
   //   引发车机重启（标记持续秒数 = 连续漏发次数）。漏这一帧的代价是整车中控重启，
   //   远大于延后一个非关键注入；而它只有 1 帧/s（500kbit/s 下约 250µs，占空 0.025%），
   //   对 R79 的队列压力可忽略。其余注入仍受原限流保护，R79 优先级不变。
-  if(!canTxAdministrativeHold&&!canUsbPassive()&&p4CanAllRunning()&&useEpoch!=0u&&useEpoch==canTxBarrierState.epoch&&(uint32_t)((uint32_t)millis()-ms)<=100u){
+  if(!canTxAdministrativeHold&&!canUsbPassive()&&targetBusReady&&useEpoch!=0u&&(uint32_t)((uint32_t)millis()-ms)<=100u){
     CanFrame out;out.bus=bus;out.can_id=id;out.can_dlc=dlc;memcpy(out.data,data,dlc);out.data[0]=(out.data[0]&0xC0u)|0x1Bu;
     const esp_err_t err=p4CanSendFrame(&out);
     portENTER_CRITICAL(&serviceSettingsMux);if(err==ESP_OK)chinaRestoreTxOk++;else chinaRestoreTxFail++;portEXIT_CRITICAL(&serviceSettingsMux);

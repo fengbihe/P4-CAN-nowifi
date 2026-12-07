@@ -455,6 +455,24 @@ static esp_err_t canTxTwaiTransmit(
   return canTxTwaiTransmitWithMask(msg, expectedEpoch, CAN_TX_FRESH_BOTH);
 }
 
+// ★ 单次持锁发送，不做 epoch 失配判定、不要求全总线新鲜（本项目新增）
+//   采纳社区实测方法：发送路径「单次持锁」可避免与周期任务的 epoch 竞态丢帧。
+//   用于「收到才发」的改写/补发帧：载荷是调用方 100ms 内收到的真帧副本，
+//   正确性由调用方的新鲜度闸门保证，控制器重建不改变该载荷的含义。
+//   不做 epoch 比对后，恢复/重装插在「收→发」之间也不会丢这一拍。
+static esp_err_t canTxTwaiTransmitRelaxed(const twai_message_t *msg) {
+  if (!msg) return ESP_ERR_INVALID_ARG;
+  if (canTxAdministrativeHold) return ESP_ERR_INVALID_STATE;
+  if (!canTxBarrierMutex || xSemaphoreTake(canTxBarrierMutex, 0) != pdTRUE)
+    return ESP_ERR_TIMEOUT;
+  esp_err_t err = ESP_ERR_INVALID_STATE;
+  if (!canTxAdministrativeHold && twaiReady)
+    err = p4CanSendB(msg, 0, CAN_TX_TRACE_SOURCE_DEFAULT);
+  xSemaphoreGive(canTxBarrierMutex);
+  canBTraceRecordTx(msg, err, CAN_TX_TRACE_SOURCE_DEFAULT);
+  return err;
+}
+
 // Final feature admission and payload composition share the enqueue barrier.
 static esp_err_t canTxTwaiTransmitValidated(
     twai_message_t *msg, uint32_t expectedEpoch, uint8_t requiredFreshMask,

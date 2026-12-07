@@ -41,7 +41,7 @@
 //
 //  ★ 规则：任何固件源码改动 → 这里 +1 → 重新编译 → 监控台确认版本号。
 //    字节数和 SHA 只作辅助核对，版本号才是人读的标识。
-#define P4CAN_NOWIFI_REV                "r14"
+#define P4CAN_NOWIFI_REV                "r18"
 
 
 // ---------------------------------------------------------------------------
@@ -224,6 +224,16 @@
 //  说明：上游没有文档说明哪个值对应 ±85 m，网页端也是让用户自己选，
 //        所以这里不猜；台架上可以逐个试。
 #define CFG_SUMMON_HEARTBEAT_VALUE      3
+
+//  SRU 召唤距离解锁（0x3DB 手机位置坐标段换成 0x309 车 GPS + 10Hz 补发心跳）
+//      0 = NVS 无 sruOn 键时默认关
+//      1 = NVS 无 sruOn 键时默认开 ★本工程无 Wi-Fi（CFG_ENABLE_WIFI_WEB 0），
+//          烧录即开，避免没入口可开
+//  运行期开关：USB 串口 "LOGGER SET sruOn 0|1"（写 NVS sruOn，断电保持）
+//  运行期诊断：USB 串口 "LOGGER DIAG"，尾部 sru 段
+//              sru,<en>,<state>,<goalM>,<stockM>,<hb>,<modified>
+//              state: 0=off 1=standby 2=active 3=unsupported(YL)
+#define CFG_SRU_DEFAULT                 1
 
 
 // ---------------------------------------------------------------------------
