@@ -155,7 +155,7 @@ static void canUsbTask(void *) {
         uint32_t sruHb, sruMod, sruForeign;
         sruCountersSnapshot(sruHb, sruMod, sruForeign);
         length = (size_t)snprintf(line, sizeof(line),
-            "@DIAG,summon,%u,%u,%lu,%lu,%lu,tx,%lu,%lu,%lu,%lu,%lu,%lu,restore,%u,%lu,%lu,stock,%u,%u,eap,%u,%lu,%lu,%lu,%u,shift,%u,%u,%u,ui,%u,%lu,%lu,%u,r79,%u,%u,%u,%lu,%lu,%lu,crskip,%lu,%lu,shed,%lu,%lu,gwhy,%u,rec,%lu,%lu,%lu,%lu,%lu,ep0,%lu,seen,%lu,%lu,%u,gap331,%lu,preboot,%lu,fault,%lu,%lu,%lu,cold,%lu,%lu,%lu,sru,%u,%u,%lu,%lu,%lu,%lu,%lu\n",
+            "@DIAG,summon,%u,%u,%lu,%lu,%lu,tx,%lu,%lu,%lu,%lu,%lu,%lu,restore,%u,%lu,%lu,stock,%u,%u,eap,%u,%lu,%lu,%lu,%u,shift,%u,%u,%u,ui,%u,%lu,%lu,%u,r79,%u,%u,%u,%lu,%lu,%lu,crskip,%lu,%lu,shed,%lu,%lu,gwhy,%u,rec,%lu,%lu,%lu,%lu,%lu,ep0,%lu,seen,%lu,%lu,%u,gap331,%lu,preboot,%lu,fault,%lu,%lu,%lu,cold,%lu,%lu,%lu,sru,%u,%u,%lu,%lu,%lu,%lu,%lu,heat,%u,%u,%lu,%lu,%lu,%lu,%lu\n",
             (unsigned)shEn, (unsigned)shVal, (unsigned long)shApplied,
             (unsigned long)shBlocked, (unsigned long)shFail,
             (unsigned long)p4CanTxAccepted[0], (unsigned long)p4CanTxRejected[0],
@@ -198,7 +198,11 @@ static void canUsbTask(void *) {
             (unsigned long)eapNrBootUiMs,
             (unsigned)(sruOn ? 1 : 0), (unsigned)sruStateCode(),
             (unsigned long)sruGoalMeters(), (unsigned long)sruStockMeters(),
-            (unsigned long)sruHb, (unsigned long)sruMod, (unsigned long)sruForeign);
+            (unsigned long)sruHb, (unsigned long)sruMod, (unsigned long)sruForeign,
+            (unsigned)(HEAT_REAR_SEAT_ON ? 1 : 0), (unsigned)(HEAT_STEER_ON ? 1 : 0),
+            (unsigned long)heatTxOk, (unsigned long)heatTxFail,
+            (unsigned long)heatSkipGate, (unsigned long)heatRearPatch,
+            (unsigned long)heatSteerPatch);
       } else {
         length = (size_t)snprintf(line, sizeof(line), "@ERROR,unknown_command\n");
       }

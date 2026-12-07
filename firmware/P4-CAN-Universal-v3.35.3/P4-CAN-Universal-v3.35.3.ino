@@ -109,6 +109,7 @@
 #include "preheat_runtime.h"
 #include "lighting/lighting_runtime.h"
 #include "sru_runtime.h"
+#include "heat_enable.h"   // 本项目新增：后座/方向盘加热配置改写
 #include "web_api.h"
 #include "can_runtime.h"
 #include "eap_replay_task.h"   // 本项目新增：防重启回放独立任务

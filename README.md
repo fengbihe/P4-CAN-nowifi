@@ -1,6 +1,6 @@
 # P4-CAN 低成本无无线方案（No-WiFi / No-BLE）
 
-> **当前版本 `v3.35.3-nowifi-r14`** · 默认 32MB Flash（`app3M_fat9M_16MB`），2MB 方案仍可用
+> **当前版本 `v3.35.3-nowifi-r19`** · 默认 32MB Flash（`app3M_fat9M_16MB`），2MB 方案仍可用
 >
 > 基于 [06066060606060/P4can-universal-unlock](https://github.com/06066060606060/P4can-universal-unlock) **v3.35.3**（commit `81a4210`）
 > 本文档面向开源发布，完整记录本方案相对上游的**全部改动、动机、实现方式与实测结果**。
@@ -263,6 +263,8 @@ esptool.py --chip esp32p4 -p /dev/cu.usbmodem101 -b 460800 \
 | `CFG_AUTO_LANE_CHANGE` | **`1`** | 自动变道（打灯变道） | `0x293` `data[3]` 低 2 位 → 1，重算校验和 |
 | `CFG_AUTO_BLINKER` | **`1`** | 自动转向灯 | NOA 变道时自动打灯 |
 | `CFG_TLSSC` | **`1`** | 红绿灯/停车标志控制 | `0x3FD` mux0 bit38/39 → 1 |
+| `CFG_REAR_SEAT_HEAT` | **`1`** | 后座加热配置改写（r19） | `0x7FF` mux2 `GTW_rearSeatHeaters` bit10 → 1 |
+| `CFG_STEER_HEAT` | **`1`** | 方向盘加热配置改写（r19） | `0x7FF` mux2 `GTW_steeringHeaterEnabled` bit33 → 1 |
 | `CFG_SUMMON_HEARTBEAT` | **`0`** | 召唤心跳覆盖 —— **r10 起关闭**，见下方说明 | `0x3F8` `data[0]` bit2-3 |
 | `CFG_SUMMON_HEARTBEAT_VALUE` | `3` | 心跳值 0..3（开关关闭时不生效） | 上游未文档化各值含义 |
 | `CFG_LAB_MENU` | **`1`** | LAB 总闸 | **召唤解锁的前置条件** |
@@ -352,6 +354,33 @@ TLSSC、R79/EU 解锁对中国版 200.x 是否生效（所有公开实测都是 
 0 漏发是在"总线健康"条件下取得的，不能推断所有场景都不漏。
 长时间停放、休眠唤醒、下车返回等场景仍未采到足够样本。
 
+### 5.2.2 ★ r16：单次持锁 + 冷启动抢发（实测）
+
+r16 采纳社区实测方法（`baicyber/P4can-No-Reboot` 的 rebootfix）并补了两处：
+
+- **单次持锁发送**（新增 `canTxTwaiTransmitRelaxed()`）：不再比对 RX 时捕获的旧 epoch，
+  恢复/重装插进「收→发」之间不再丢帧
+- **去掉 `p4CanAllRunning()` 前置条件**：原判据要求三条总线全在线且 CAN3 收过帧
+  （`p4CanExtraFresh`），冷启动后 CAN3 未起前会把补发一起挡住，而 MCU 采样恰恰在那之前
+- **冷启动抢发**：本次上电未见过 UI 帧期间保持 10Hz，直到 MCU 启动完成
+- **休眠闸门**：`recoverySleeping` 置位时无条件停发，避免打扰整车休眠
+
+**r16 实测**（日志 `20261206-233951`，57 秒全量流）：
+
+| 指标 | 值 |
+| --- | --- |
+| 漏发（锁忙/闸门） | **0 / 0** |
+| 故障标志次数 | **0**（自上电以来车机未置故障标志） |
+| TX epoch | **1→1**，bus-off/停转/恢复全 **0** |
+| 0x3F8 空档 | **无 >1.5 秒**（该窗口车机未重启） |
+| 冷启动抢发帧数 | **6** |
+| 首帧 UI 时刻 | 上电后 **5.171 秒** |
+| 休眠闸门拦下 | 0 |
+
+**冷启动抢发只发出 6 帧**（窗口 5.171 秒、10Hz 本应约 50 帧）。
+`回放失败=0、让位=0`，说明不是被锁挡住，而是**有效抢占窗口只剩约 0.5–0.6 秒**——
+CAN2 上线比 MCU 首帧 UI 晚，抢占被压到启动窗口的尾巴上。这一项仍待优化。
+
 ### 5.3 编译数据
 
 ```
@@ -374,14 +403,22 @@ TLSSC、R79/EU 解锁对中国版 200.x 是否生效（所有公开实测都是 
 | `user_config.h` | **新增** | 配置区，纯 `#define`；含版本标识 `P4CAN_NOWIFI_REV` |
 | `user_config_apply.h` | **新增** | 生效逻辑，5 个 `static inline` 函数 |
 | `eap_anti_restart.h` | **新增（原样移植）** | 来自上游 PR #15（合并进 `tlssc-fix` 分支），**逐字节未改** |
-| `eap_replay_task.h` | **新增（本项目原创）** | 独立回放任务：闸门优先、总线存活判据、故障标志判据、早开窗、原因码、总量上限 |
+| `eap_replay_task.h` | **新增（本项目原创）** | 独立回放任务：闸门优先、总线存活判据、故障标志判据、早开窗、原因码、总量上限；r15/r16 加冷启动抢发与休眠闸门 |
+| `heat_enable.h` | **新增（r19）** | 后座/方向盘加热配置改写：只翻 `0x7FF` mux2 两个配置位，不注入任何请求 |
+| `sru_pure.h` / `sru_runtime.h` | **新增（r18，仓库所有者）** | 坐标类改写模块，自带 NVS 开关与诊断。**见下方安全提示** |
+| `can_core.h` | 修改（r16） | 新增 `canTxTwaiTransmitRelaxed()`：单次持锁、不做 epoch 失配判定 |
 | `sketch.yaml` | **新增** | arduino-cli 工程文件，固定 `default_fqbn` |
-| `P4-CAN-Universal-v3.35.3.ino` | 修改 | 配置区钩子、任务开关、版本打印、`eapNrLoad()` |
-| `can_usb_logger_task.h` | 修改 | 新增 `LOGGER DIAG`（71 字段）与 `LOGGER SET` 运行期调参 |
-| `can_runtime.h` | 修改 | 防重启观察/回放调用、故障标志挂钩 |
-| `service_settings.h` | 修改 | **漏发修复三处**：5ms 有界等待、epoch 快照补救、P档限流豁免；新增漏发计数与原因码 |
+| `P4-CAN-Universal-v3.35.3.ino` | 修改 | 配置区钩子、任务开关、版本打印、`eapNrLoad()`、新模块 include |
+| `can_usb_logger_task.h` | 修改 | `LOGGER DIAG`（现 **91 字段**）与 `LOGGER SET` 运行期调参 |
+| `can_runtime.h` | 修改 | 防重启观察/回放调用、故障标志挂钩、加热与坐标模块挂钩 |
+| `service_settings.h` | 修改 | **漏发修复**：5ms 有界等待、epoch 快照补救、P档限流豁免、r16 单次持锁与目标总线判据 |
 | `p4can_forward.h` | 修改 | 新增函数前向声明 |
 | `vehicle_logic.h` | 修改 | 配合上述钩子的声明调整 |
+
+> **安全提示（`sru` 模块）**：该模块把「车认为的手机位置」替换成「车自己的 GPS」，
+> 从而绕过遥控移动时"操作者须在车近旁"的距离约束。**当前实现缺少"召唤正在进行 /
+> 车已停稳"的判据**，开关一旦打开会在行驶中持续改写；且该约束是无人状态下遥控
+> 移动车辆时的安全保证。使用前请自行评估风险，仅限封闭场地。
 
 > 精确行数请用 `diff -r` 对上游 `81a4210` 复核。
 > **除新增文件外，没有删除或改写任何上游原有逻辑**——

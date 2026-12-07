@@ -41,7 +41,7 @@
 //
 //  ★ 规则：任何固件源码改动 → 这里 +1 → 重新编译 → 监控台确认版本号。
 //    字节数和 SHA 只作辅助核对，版本号才是人读的标识。
-#define P4CAN_NOWIFI_REV                "r18"
+#define P4CAN_NOWIFI_REV                "r19"
 
 
 // ---------------------------------------------------------------------------
@@ -128,6 +128,12 @@
 
 //  TLSSC（交通灯/停车标志控制），部分区域默认不可用
 #define CFG_TLSSC                       1
+//  加热功能配置改写（heat_enable.h）：只翻 GTW_carConfig 0x7FF mux2 的两个配置位
+//     后座加热   GTW_rearSeatHeaters        bit 10|1  0→1
+//     方向盘加热 GTW_steeringHeaterEnabled  bit 33|1  0→1
+//     请求由车机自己发（0x273 / UI_vehicleControl2），本固件不注入任何请求。
+#define CFG_REAR_SEAT_HEAT               1
+#define CFG_STEER_HEAT                   1
 //  TLSSC 高速门控（只在高速工况启用）
 #define CFG_TLSSC_HIGHWAY_GATE          -1
 
